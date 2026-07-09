@@ -2197,10 +2197,11 @@ export default function App() {
     return unsub
   }, [])
 
-  // Firebase-backed state
-  const [products, setProductsState] = useState<Product[]>(INITIAL_PRODUCTS)
+  // Firebase-backed state — start empty, Firestore is the source of truth
+  const [products, setProductsState] = useState<Product[]>([])
   const [orders, setOrdersState] = useState<Order[]>([])
   const [customers, setCustomersState] = useState<Customer[]>([])
+  const [loadingProducts, setLoadingProducts] = useState(true)
 
   // Optimistic update flags — when WE write to Firestore, we skip the
   // onSnapshot echo so the UI doesn't flicker or wait for the round-trip.
@@ -2212,13 +2213,20 @@ export default function App() {
   // Any admin write (from any browser/device) pushes to every open tab
   // instantly, and a fresh page load always pulls the latest saved data.
   useEffect(() => {
+    // If Firestore has no products yet, seed with the initial catalogue
     fbGet<Product[]>('products').then(data => {
       if (!data || data.length === 0) fbSet('products', INITIAL_PRODUCTS)
     })
     const unsubProducts = fbListen<Product[]>('products', data => {
       // Skip echo from our own write — UI already updated optimistically
       if (pendingProducts.current) { pendingProducts.current = false; return }
-      if (Array.isArray(data) && data.length > 0) setProductsState(data)
+      if (Array.isArray(data) && data.length > 0) {
+        setProductsState(data)
+      } else {
+        // Firestore empty — fall back to initial catalogue so shop isn't blank
+        setProductsState(INITIAL_PRODUCTS)
+      }
+      setLoadingProducts(false)
     })
     const unsubOrders = fbListen<Order[]>('orders', data => {
       if (pendingOrders.current) { pendingOrders.current = false; return }
@@ -2265,6 +2273,15 @@ export default function App() {
 
   const logout = () => { setUser(null); setView('home') }
   const adminLogout = () => { signOut(auth); setAdminAuth(false); setView('home') }
+
+  // Show a full-screen loader until Firestore sends the first snapshot —
+  // this prevents the stale INITIAL_PRODUCTS from ever being visible.
+  if (loadingProducts) return (
+    <div className="min-h-screen bg-black flex flex-col items-center justify-center gap-4">
+      <div className="size-12 rounded-full border-4 border-white/10 border-t-[#e91e8c] animate-spin" />
+      <p className="text-white/40 text-sm font-medium">Chargement de la boutique…</p>
+    </div>
+  )
 
   // Admin pages
   if (view === 'admin-login') return <AdminLoginPage setAdminAuth={setAdminAuth} setView={setView} />
