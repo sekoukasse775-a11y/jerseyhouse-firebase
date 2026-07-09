@@ -1694,20 +1694,28 @@ function AdminOrdersPage({ orders, setOrders }: { orders: Order[]; setOrders: (f
 
 const ALL_SIZES = ['M', 'L', 'XL', '2XL']
 
-function compressImage(dataUrl: string, maxW = 700, quality = 0.75): Promise<string> {
-  return new Promise(resolve => {
-    const img = new Image()
-    img.onload = () => {
-      const ratio = Math.min(maxW / img.width, 1)
-      const canvas = document.createElement('canvas')
-      canvas.width = Math.round(img.width * ratio)
-      canvas.height = Math.round(img.height * ratio)
-      const ctx = canvas.getContext('2d')!
-      ctx.drawImage(img, 0, 0, canvas.width, canvas.height)
-      resolve(canvas.toDataURL('image/jpeg', quality))
-    }
-    img.src = dataUrl
+// ─── CLOUDINARY UPLOAD ────────────────────────────────────────────────────────
+// Uploads an image File to Cloudinary (free plan, no credit card needed).
+// Uses an unsigned upload preset — configure yours at cloudinary.com:
+//   Settings → Upload → Upload presets → Add preset → Signing Mode: Unsigned
+// Then set VITE_CLOUDINARY_CLOUD_NAME and VITE_CLOUDINARY_UPLOAD_PRESET in .env
+async function uploadProductImage(file: File): Promise<string> {
+  const cloudName = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME
+  const uploadPreset = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET
+  if (!cloudName || !uploadPreset) {
+    throw new Error('VITE_CLOUDINARY_CLOUD_NAME et VITE_CLOUDINARY_UPLOAD_PRESET manquants dans .env')
+  }
+  const formData = new FormData()
+  formData.append('file', file)
+  formData.append('upload_preset', uploadPreset)
+  formData.append('folder', 'jersey-house/products')
+  const res = await fetch(`https://api.cloudinary.com/v1_1/${cloudName}/image/upload`, {
+    method: 'POST',
+    body: formData,
   })
+  if (!res.ok) throw new Error(`Cloudinary upload failed: ${res.statusText}`)
+  const data = await res.json()
+  return data.secure_url as string
 }
 
 function AdminProductsPage({ products, setProducts, setView }: {
@@ -1718,6 +1726,7 @@ function AdminProductsPage({ products, setProducts, setView }: {
   const [mode, setMode] = useState<'list' | 'form' | 'success'>('list')
   const [editing, setEditing] = useState<Product | null>(null)
   const [saving, setSaving] = useState(false)
+  const [uploading, setUploading] = useState(false)
   const [savedProduct, setSavedProduct] = useState<Product | null>(null)
   const [searchQ, setSearchQ] = useState('')
   const [uploadError, setUploadError] = useState('')
@@ -1736,17 +1745,20 @@ function AdminProductsPage({ products, setProducts, setView }: {
     setProducts(prev => prev.filter(p => p.id !== id))
   }
 
-  const handlePhoto = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     if (!file) return
     setUploadError('')
-    const reader = new FileReader()
-    reader.onload = async ev => {
-      const raw = ev.target?.result as string
-      const compressed = await compressImage(raw)
-      setEditing(prev => prev ? { ...prev, image: compressed } : prev)
+    setUploading(true)
+    try {
+      const url = await uploadProductImage(file)
+      setEditing(prev => prev ? { ...prev, image: url } : prev)
+    } catch (err) {
+      setUploadError('Erreur upload photo. Vérifiez les règles Firebase Storage.')
+      console.error(err)
+    } finally {
+      setUploading(false)
     }
-    reader.readAsDataURL(file)
   }
 
   const toggleSize = (s: string) => {
@@ -1762,7 +1774,7 @@ function AdminProductsPage({ products, setProducts, setView }: {
   }
 
   const save = () => {
-    if (!editing || !editing.club.trim() || saving) return
+    if (!editing || !editing.club.trim() || saving || uploading) return
     setSaving(true)
     const p: Product = {
       ...editing,
@@ -1771,13 +1783,14 @@ function AdminProductsPage({ products, setProducts, setView }: {
       image: editing.image || IMGS.hanging,
     }
     try {
-      setProducts(prev =>
-        prev.find(x => x.id === p.id) ? prev.map(x => x.id === p.id ? p : x) : [...prev, p]
-      )
+      const updatedList = products.find(x => x.id === p.id)
+        ? products.map(x => x.id === p.id ? p : x)
+        : [...products, p]
+      setProducts(updatedList)
       setSavedProduct(p)
       setMode('success')
     } catch {
-      setUploadError('Erreur de sauvegarde. Essayez une image plus petite.')
+      setUploadError('Erreur de sauvegarde.')
     }
     setSaving(false)
   }
@@ -1864,13 +1877,25 @@ function AdminProductsPage({ products, setProducts, setView }: {
               <label className="block cursor-pointer">
                 <div className="flex items-center justify-center gap-2 px-4 py-4 rounded-xl border-2 border-dashed transition-all"
                   style={{ borderColor: `${PINK}50`, background: `${PINK}0a` }}>
-                  <span className="text-xl">📂</span>
-                  <div>
-                    <p className="font-bold text-sm" style={{ color: PINK }}>Choisir une photo</p>
-                    <p className="text-white/30 text-xs">JPG, PNG, WEBP</p>
-                  </div>
+                  {uploading ? (
+                    <>
+                      <div className="size-5 rounded-full border-2 border-white/20 border-t-[#e91e8c] animate-spin" />
+                      <div>
+                        <p className="font-bold text-sm text-white/70">Upload en cours…</p>
+                        <p className="text-white/30 text-xs">Firebase Storage</p>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <span className="text-xl">📂</span>
+                      <div>
+                        <p className="font-bold text-sm" style={{ color: PINK }}>Choisir une photo</p>
+                        <p className="text-white/30 text-xs">JPG, PNG, WEBP · Taille illimitée</p>
+                      </div>
+                    </>
+                  )}
                 </div>
-                <input type="file" accept="image/*" onChange={handlePhoto} className="hidden" />
+                <input type="file" accept="image/*" onChange={handlePhoto} className="hidden" disabled={uploading} />
               </label>
               {uploadError && <p className="text-red-400 text-xs">{uploadError}</p>}
               {currentImage && (
@@ -2053,10 +2078,10 @@ function AdminProductsPage({ products, setProducts, setView }: {
             className="flex-1 py-4 rounded-xl font-bold text-white/60 border border-white/10 hover:border-white/30 transition-colors">
             Annuler
           </button>
-          <button onClick={save} disabled={!editing.club.trim() || saving}
+          <button onClick={save} disabled={!editing.club.trim() || saving || uploading}
             className="flex-1 py-4 rounded-xl font-black text-white text-base flex items-center justify-center gap-2 disabled:opacity-40 transition-all hover:scale-[1.01]"
             style={{ background: PINK }}>
-            {saving ? '⏳ Sauvegarde...' : '✅ Publier le maillot'}
+            {uploading ? '⏳ Upload photo…' : saving ? '⏳ Sauvegarde...' : '✅ Publier le maillot'}
           </button>
         </div>
       </div>
