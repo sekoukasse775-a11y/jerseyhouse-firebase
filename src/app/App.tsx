@@ -2202,6 +2202,12 @@ export default function App() {
   const [orders, setOrdersState] = useState<Order[]>([])
   const [customers, setCustomersState] = useState<Customer[]>([])
 
+  // Optimistic update flags — when WE write to Firestore, we skip the
+  // onSnapshot echo so the UI doesn't flicker or wait for the round-trip.
+  const pendingProducts = React.useRef(false)
+  const pendingOrders   = React.useRef(false)
+  const pendingCustomers = React.useRef(false)
+
   // Load once + subscribe to real-time updates from Firestore.
   // Any admin write (from any browser/device) pushes to every open tab
   // instantly, and a fresh page load always pulls the latest saved data.
@@ -2210,30 +2216,37 @@ export default function App() {
       if (!data || data.length === 0) fbSet('products', INITIAL_PRODUCTS)
     })
     const unsubProducts = fbListen<Product[]>('products', data => {
+      // Skip echo from our own write — UI already updated optimistically
+      if (pendingProducts.current) { pendingProducts.current = false; return }
       if (Array.isArray(data) && data.length > 0) setProductsState(data)
     })
     const unsubOrders = fbListen<Order[]>('orders', data => {
+      if (pendingOrders.current) { pendingOrders.current = false; return }
       if (Array.isArray(data)) setOrdersState(data)
     })
     const unsubCustomers = fbListen<Customer[]>('customers', data => {
+      if (pendingCustomers.current) { pendingCustomers.current = false; return }
       if (Array.isArray(data)) setCustomersState(data)
     })
     return () => { unsubProducts(); unsubOrders(); unsubCustomers() }
   }, [])
 
-  // Synced setters — write to Firestore; onSnapshot above reflects the
-  // change back into state (including in the tab that made the change).
+  // Synced setters — update state immediately (optimistic), then write to
+  // Firestore in the background. The onSnapshot echo is suppressed via the
+  // pending flag so the UI never waits for the server round-trip.
   const setProducts = useCallback((v: Product[] | ((prev: Product[]) => Product[])) => {
     setProductsState(prev => {
       const next = typeof v === 'function' ? v(prev) : v
-      fbSet('products', next)
-      return next
+      pendingProducts.current = true   // suppress the coming onSnapshot echo
+      fbSet('products', next)          // fire-and-forget background write
+      return next                      // UI updates instantly ✓
     })
   }, [])
 
   const setOrders = useCallback((v: Order[] | ((prev: Order[]) => Order[])) => {
     setOrdersState(prev => {
       const next = typeof v === 'function' ? v(prev) : v
+      pendingOrders.current = true
       fbSet('orders', next)
       return next
     })
@@ -2242,6 +2255,7 @@ export default function App() {
   const setCustomers = useCallback((v: Customer[] | ((prev: Customer[]) => Customer[])) => {
     setCustomersState(prev => {
       const next = typeof v === 'function' ? v(prev) : v
+      pendingCustomers.current = true
       fbSet('customers', next)
       return next
     })
