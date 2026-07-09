@@ -1695,10 +1695,6 @@ function AdminOrdersPage({ orders, setOrders }: { orders: Order[]; setOrders: (f
 const ALL_SIZES = ['M', 'L', 'XL', '2XL']
 
 // ─── CLOUDINARY UPLOAD ────────────────────────────────────────────────────────
-// Uploads an image File to Cloudinary (free plan, no credit card needed).
-// Uses an unsigned upload preset — configure yours at cloudinary.com:
-//   Settings → Upload → Upload presets → Add preset → Signing Mode: Unsigned
-// Then set VITE_CLOUDINARY_CLOUD_NAME and VITE_CLOUDINARY_UPLOAD_PRESET in .env
 async function uploadProductImage(file: File): Promise<string> {
   const cloudName = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME
   const uploadPreset = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET
@@ -1740,6 +1736,7 @@ function AdminProductsPage({ products, setProducts, setView }: {
 
   const openNew = () => { setEditing(emptyForm()); setUploadError(''); setMode('form') }
   const openEdit = (p: Product) => { setEditing({ ...p }); setUploadError(''); setMode('form') }
+
   const del = (id: number) => {
     if (!window.confirm('Supprimer ce maillot définitivement ?')) return
     setProducts(prev => prev.filter(p => p.id !== id))
@@ -1754,7 +1751,7 @@ function AdminProductsPage({ products, setProducts, setView }: {
       const url = await uploadProductImage(file)
       setEditing(prev => prev ? { ...prev, image: url } : prev)
     } catch (err) {
-      setUploadError('Erreur upload photo. Vérifiez les règles Firebase Storage.')
+      setUploadError('Erreur upload photo. Vérifiez votre connexion ou les paramètres Cloudinary.')
       console.error(err)
     } finally {
       setUploading(false)
@@ -1882,7 +1879,7 @@ function AdminProductsPage({ products, setProducts, setView }: {
                       <div className="size-5 rounded-full border-2 border-white/20 border-t-[#e91e8c] animate-spin" />
                       <div>
                         <p className="font-bold text-sm text-white/70">Upload en cours…</p>
-                        <p className="text-white/30 text-xs">Firebase Storage</p>
+                        <p className="text-white/30 text-xs">Cloudinary</p>
                       </div>
                     </>
                   ) : (
